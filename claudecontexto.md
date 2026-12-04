@@ -5,7 +5,18 @@ Resumo das conversas com o Claude (03/12 e 04/12/2026) para retomar o trabalho d
 ## Objetivo
 
 Importar os imóveis da API da Top3 Agenciamentos (WordPress) para um banco PostgreSQL e
-organizar os dados numa tabela com colunas tipadas.
+organizar os dados em tabelas com colunas tipadas: **todos os campos** de cada imóvel em
+`imoveis_detalhados` e as **URLs das fotos** em `imoveis_fotos`.
+
+## Decisões e preferências do usuário
+
+- **Nunca abrir nem mostrar o `.env`.** Os scripts carregam o arquivo sozinhos; nos testes, usar
+  scripts que leem o `.env` sem imprimir o conteúdo.
+- Preencher **todos** os campos que a API oferece (pedido em 04/12).
+- Fotos num **script separado** (`importar_fotos.py`), não no importador principal (04/12).
+- Guardar **só as URLs** das fotos, não os arquivos das imagens (as URLs são públicas).
+- Imóveis que saem do site **são apagados** do banco (04/12).
+- O usuário se comunica em português; respostas e mensagens dos scripts em português.
 
 ## Arquivos do projeto
 
@@ -33,8 +44,13 @@ Base: `https://top3agenciamentos.com.br/wp-json/top3/v1` — autenticação pelo
 - **Listagem** `/imoveis?page=&per_page=&orderby=date&order=DESC`
   - Formato: `{"data": [...], "meta": {page, per_page, total, total_pages, has_next, has_previous}}`
   - Cabeçalhos `X-WP-Total` e `X-WP-TotalPages`.
-  - `per_page` máximo = **50** (valores maiores são ignorados) → 1192 imóveis = **24 páginas**.
+  - `per_page` máximo = **50** (valores maiores são ignorados) → ~1190 imóveis = **24 páginas**.
   - Página além da última devolve `data` vazio (HTTP 200).
+  - A listagem **omite os campos vazios** (o detalhe manda `""` no lugar).
+- **`/imoveis/ids`** → `{"data": [todos os ids], "total": n}` numa requisição só. Mais confiável
+  que a listagem paginada para saber quem existe. Em 04/12 chegou a ter 1 id a mais que a
+  listagem (imóvel 46938 editado minutos antes); na execução seguinte as duas batiam.
+- **404** vem como `{"code": "top3_api_not_found", "message": "Imóvel não encontrado.", ...}`.
 - **Rate limit:** 5 requisições por janela de ~10 s. Cabeçalhos `X-RateLimit-Limit`,
   `X-RateLimit-Remaining`, `X-RateLimit-Reset` (epoch). ≈ 0,5 requisição/s na prática.
 - **Outras rotas** (de `/top3/v1`): `/imoveis/ids`, `/imoveis/{id}`, `/imoveis/{id}/fotos`,
@@ -67,6 +83,13 @@ Campos vazios no detalhe vêm como string `""` (ex.: `iptu: ""`), não como `nul
 
 `/imoveis/{id}/fotos` traz `capa` e `galeria_de_imagens` com URLs e tamanhos
 (thumbnail 150, medium 300, large 800, full) + `galeria_de_stories` e `total`.
+As URLs (`/wp-content/uploads/...`) são **públicas**: abrem sem a chave da API (testado: HTTP 200, JPEG).
+
+### Tempo de importação (por causa do rate limit, ~0,5 req/s)
+
+- Listagem: 24 requisições, < 1 min.
+- Detalhe: 1 requisição por imóvel → carga completa ≈ 40 min. Fotos: idem, ≈ 40 min.
+- Execuções normais só buscam o que mudou: `importar_imoveis.py` levou ~1 min em 04/12.
 
 ## `importar_imoveis.py` (estado atual)
 
@@ -137,10 +160,52 @@ Campos vazios no detalhe vêm como string `""` (ex.: `iptu: ""`), não como `nul
 ## Problemas conhecidos
 
 - Saída do script redirecionada para arquivo no Windows usa cp1252: evitar caracteres fora do
-  Latin-1 nos `print` (ou rodar com `PYTHONIOENCODING=utf-8`).
+  Latin-1 nos `print` (ou rodar com `PYTHONIOENCODING=utf-8`). Já quebrou uma vez com "≈".
+- `load_dotenv()` sem caminho falhava ao rodar via stdin; os scripts usam
+  `load_dotenv(Path(__file__).with_name(".env"))`.
+- Python do sistema: 3.14 em `C:/Users/rafae/AppData/Local/Programs/Python/Python314`
+  (sem venv; dependências instaladas direto, incluindo `truststore`).
 - Dados estranhos vindos da própria API (ex.: casa com `status_do_imovel` = "Terreno").
 
-## Próximos passos possíveis
+## Histórico
 
-1. Opcional: tabela `agenciadores` separada, ligada por `agenciador_id`.
-2. Opcional: agendar os três scripts (ex.: Agendador de Tarefas do Windows, uma vez por dia).
+- **03/12:** primeira versão — importação só da listagem para `imoveis.dados` e tabela
+  `imoveis_detalhados` com ~24 colunas.
+- **04/12:**
+  - Instalado `truststore` (correção do SSL).
+  - Importador passou a buscar o detalhe de cada imóvel. Começou buscando também as fotos; o
+    usuário pediu para separar, e as fotos foram para `importar_fotos.py`.
+  - `imoveis_detalhados` foi apagada e recriada uma vez (é derivada; nada dependia dela) para as
+    colunas novas ficarem em ordem lógica; hoje tem 73 colunas.
+  - Adicionada a remoção de imóveis que saíram do site (via `/imoveis/ids`).
+  - Primeiro commit no git: `e1aa119` na branch `master` (o repositório não tinha commits; sem
+    remoto configurado, nada foi enviado). `.env` e `__pycache__/` estão no `.gitignore`.
+
+## O que falta (levantado em 04/12/2026)
+
+O objetivo principal está cumprido: todos os imóveis, com todos os campos e as URLs das fotos,
+estão no banco e conferidos. O que sobra:
+
+### Pendências pequenas
+
+1. **Fotos do imóvel 65600** — depende de quem mantém o site corrigir o 404 em
+   `/imoveis/65600/fotos`. Quando corrigirem, `importar_fotos.py` pega sozinho (tenta a cada execução).
+
+### Próximos passos recomendados
+
+2. **Agendar a atualização** — hoje o banco só fica em dia quando alguém roda os três scripts à mão.
+   Proposta: um `atualizar.bat` que roda `importar_imoveis.py`, `importar_fotos.py` e
+   `gerar_tabela_imoveis.py` em sequência, registrado no Agendador de Tarefas do Windows
+   (ex.: uma vez por dia). Só roda com o computador ligado.
+3. **Testar se as fotos se atualizam sozinhas** — não está confirmado que trocar as fotos de um
+   imóvel no site muda a `data_atualizacao`. Se não mudar, fotos novas não são baixadas
+   automaticamente (alternativa: `importar_fotos.py --forcar` de vez em quando, ~40 min).
+   Para testar: editar as fotos de um imóvel no painel do site e rodar o script.
+
+### Depende do uso dos dados (perguntado ao usuário em 04/12, sem resposta ainda)
+
+4. **GitHub** — configurar um remoto e enviar o código, se outra pessoa ou sistema for usar.
+5. **Consultas/views prontas** — se os dados forem alimentar um site, planilha ou painel
+   (ex.: imóveis disponíveis por cidade, faixa de preço, vista para o mar).
+6. Baixar os arquivos das imagens (hoje só as URLs), se um dia for preciso.
+7. Tabela `agenciadores` separada, ligada por `agenciador_id`.
