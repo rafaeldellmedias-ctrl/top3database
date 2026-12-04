@@ -6,7 +6,8 @@ Resumo das conversas com o Claude (03/12 e 04/12/2026) para retomar o trabalho d
 
 Importar os imóveis da API da Top3 Agenciamentos (WordPress) para um banco PostgreSQL e
 organizar os dados em tabelas com colunas tipadas: **todos os campos** de cada imóvel em
-`imoveis_detalhados` e as **URLs das fotos** em `imoveis_fotos`.
+`imoveis_detalhados`, as **URLs das fotos** em `imoveis_fotos` e os **arquivos das fotos** na
+pasta `fotos/`.
 
 ## Decisões e preferências do usuário
 
@@ -14,7 +15,9 @@ organizar os dados em tabelas com colunas tipadas: **todos os campos** de cada i
   scripts que leem o `.env` sem imprimir o conteúdo.
 - Preencher **todos** os campos que a API oferece (pedido em 04/12).
 - Fotos num **script separado** (`importar_fotos.py`), não no importador principal (04/12).
-- Guardar **só as URLs** das fotos, não os arquivos das imagens (as URLs são públicas).
+- Fotos: primeiro decidiu guardar só as URLs; depois (04/12) pediu também **os arquivos de todas
+  as fotos no computador, numa pasta dentro da pasta dos scripts** → `baixar_fotos.py`, tamanho
+  original (o usuário não escolheu o tamanho; original foi a recomendação).
 - Imóveis que saem do site **são apagados** do banco (04/12).
 - O usuário se comunica em português; respostas e mensagens dos scripts em português.
 
@@ -24,6 +27,7 @@ organizar os dados em tabelas com colunas tipadas: **todos os campos** de cada i
 |---|---|
 | `importar_imoveis.py` | Baixa listagem e detalhe da API e grava o JSON bruto na tabela `imoveis` |
 | `importar_fotos.py` | Baixa as URLs das fotos (`/imoveis/{id}/fotos`) e monta `imoveis_fotos` (uma linha por foto) |
+| `baixar_fotos.py` | Baixa os arquivos das fotos (tamanho original) para `fotos/<id do imóvel>/` |
 | `gerar_tabela_imoveis.py` | Monta `imoveis_detalhados` (uma coluna por campo) |
 | `requirements.txt` | `requests`, `psycopg[binary]`, `python-dotenv`, `truststore` |
 | `.env` | `TOP3_API_KEY` e `DATABASE_URL` (não versionado; aceita URL `jdbc:postgresql://...`) |
@@ -32,7 +36,8 @@ Fluxo normal:
 
 ```
 python importar_imoveis.py      # listagem + remoção dos que saíram + detalhe do que mudou (~1 min)
-python importar_fotos.py        # fotos do que mudou
+python importar_fotos.py        # URLs das fotos do que mudou
+python baixar_fotos.py          # arquivos das fotos que ainda não estão na pasta
 python gerar_tabela_imoveis.py  # segundos
 ```
 
@@ -122,10 +127,27 @@ As URLs (`/wp-content/uploads/...`) são **públicas**: abrem sem a chave da API
 - Formato: `{id, capa, galeria_de_imagens[], galeria_de_stories[], total}`; cada foto
   `{id, url, alt, sizes{thumbnail, medium, large, full}{url, w, h}}`. `total` = capa + galeria + stories.
 - `imoveis_fotos(imovel_id, tipo [capa|galeria|story], posicao, foto_id, alt, url, url_thumbnail,
-  url_medium, url_large, largura, altura)`, PK (imovel_id, tipo, posicao), FK com cascade.
+  url_medium, url_large, largura, altura, arquivo)`, PK (imovel_id, tipo, posicao), FK com cascade.
   Remontada inteira a cada execução, na mesma transação.
+- `arquivo` = `fotos/<imovel_id>/<foto_id>-<nome do arquivo no site>` (caracteres fora de
+  `A-Za-z0-9._-` viram `_`; nomes > 100 caracteres são encurtados). A capa costuma ser também a
+  1ª foto da galeria: as duas linhas apontam para o mesmo arquivo. 30679 linhas → 29913 arquivos.
 - Não verificado: se trocar as fotos no site altera a `data_atualizacao`. Se não alterar, usar `--forcar`
   de vez em quando (~40 min).
+
+## `baixar_fotos.py` (estado atual)
+
+- Lê `SELECT DISTINCT arquivo, url FROM imoveis_fotos` e baixa (tamanho original, coluna `url`) só
+  os arquivos que ainda não existem na pasta. 4 downloads simultâneos, 3 tentativas por foto.
+- Grava em `<arquivo>.parcial` e renomeia no fim: nunca fica arquivo pela metade.
+- Ctrl+C cancela a fila; rodar de novo continua de onde parou. Uma foto com erro não para as outras.
+- `--limpar` apaga da pasta os arquivos que não estão mais na tabela (e pastas vazias).
+- Os arquivos ficam no servidor de arquivos do site (`/wp-content/uploads/`), **fora do rate limit
+  da API** e sem chave: ~850 fotos/min. **Carga completa em 04/12: 29913 arquivos, 9,93 GB, 35 min,
+  0 falhas** (27684 JPEG, 2185 PNG, 44 WebP; todos conferidos pela assinatura do arquivo).
+  A estimativa prévia por amostra (5 GB) ficou bem abaixo do real. Se espaço virar problema, o
+  tamanho large (até 800 px) ocuparia cerca de metade.
+- Pasta `fotos/` está no `.gitignore`.
 
 ## `gerar_tabela_imoveis.py` (estado atual)
 
@@ -156,6 +178,7 @@ As URLs (`/wp-content/uploads/...`) são **públicas**: abrem sem a chave da API
 - **Bug da API:** imóvel 65600 (PADANG PADANG) está publicado e o detalhe lista capa + 16 fotos, mas
   `/imoveis/65600/fotos` responde 404 "Imóvel não encontrado". `importar_fotos.py` tenta de novo a cada
   execução. Avisar quem mantém o site.
+- Pasta `fotos/`: 29913 arquivos (todas as fotos de `imoveis_fotos`), 9,93 GB.
 
 ## Problemas conhecidos
 
@@ -178,6 +201,7 @@ As URLs (`/wp-content/uploads/...`) são **públicas**: abrem sem a chave da API
   - `imoveis_detalhados` foi apagada e recriada uma vez (é derivada; nada dependia dela) para as
     colunas novas ficarem em ordem lógica; hoje tem 73 colunas.
   - Adicionada a remoção de imóveis que saíram do site (via `/imoveis/ids`).
+  - Criado `baixar_fotos.py` e baixadas todas as fotos (9,93 GB) para `fotos/`.
   - Primeiro commit no git: `e1aa119` na branch `master` (o repositório não tinha commits; sem
     remoto configurado, nada foi enviado). `.env` e `__pycache__/` estão no `.gitignore`.
 
@@ -193,9 +217,9 @@ estão no banco e conferidos. O que sobra:
 
 ### Próximos passos recomendados
 
-2. **Agendar a atualização** — hoje o banco só fica em dia quando alguém roda os três scripts à mão.
-   Proposta: um `atualizar.bat` que roda `importar_imoveis.py`, `importar_fotos.py` e
-   `gerar_tabela_imoveis.py` em sequência, registrado no Agendador de Tarefas do Windows
+2. **Agendar a atualização** — hoje o banco só fica em dia quando alguém roda os scripts à mão.
+   Proposta: um `atualizar.bat` que roda `importar_imoveis.py`, `importar_fotos.py`,
+   `baixar_fotos.py` e `gerar_tabela_imoveis.py` em sequência, registrado no Agendador de Tarefas do Windows
    (ex.: uma vez por dia). Só roda com o computador ligado.
 3. **Testar se as fotos se atualizam sozinhas** — não está confirmado que trocar as fotos de um
    imóvel no site muda a `data_atualizacao`. Se não mudar, fotos novas não são baixadas
@@ -207,5 +231,4 @@ estão no banco e conferidos. O que sobra:
 4. **GitHub** — configurar um remoto e enviar o código, se outra pessoa ou sistema for usar.
 5. **Consultas/views prontas** — se os dados forem alimentar um site, planilha ou painel
    (ex.: imóveis disponíveis por cidade, faixa de preço, vista para o mar).
-6. Baixar os arquivos das imagens (hoje só as URLs), se um dia for preciso.
-7. Tabela `agenciadores` separada, ligada por `agenciador_id`.
+6. Tabela `agenciadores` separada, ligada por `agenciador_id`.

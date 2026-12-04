@@ -2,7 +2,8 @@
 Baixa as URLs das fotos de cada imóvel (/imoveis/{id}/fotos) e monta a tabela
 'imoveis_fotos', com uma linha por foto (capa, galeria e stories).
 
-Não baixa as imagens, só os links (que são públicos e abrem sem chave).
+Aqui só os links (que são públicos e abrem sem chave). Os arquivos das imagens são
+baixados por baixar_fotos.py, no caminho da coluna 'arquivo'.
 
 Uso:
     python importar_fotos.py              # busca as fotos dos imóveis novos ou alterados
@@ -66,8 +67,10 @@ CREATE TABLE IF NOT EXISTS {TABELA} (
     url_large      TEXT,
     largura        INTEGER,
     altura         INTEGER,
+    arquivo        TEXT,              -- onde baixar_fotos.py guarda a foto (relativo à pasta dos scripts)
     PRIMARY KEY (imovel_id, tipo, posicao)
 );
+ALTER TABLE {TABELA} ADD COLUMN IF NOT EXISTS arquivo TEXT;
 CREATE INDEX IF NOT EXISTS {TABELA}_foto_idx ON {TABELA} (foto_id);
 """
 
@@ -106,6 +109,23 @@ CROSS JOIN LATERAL (
     UNION ALL {_lista("galeria_de_stories", "story")}
 ) f
 WHERE i.fotos IS NOT NULL AND jsonb_typeof(f.foto) = 'object';
+
+-- Caminho do arquivo: fotos/<imovel_id>/<foto_id>-<nome do arquivo no site>.
+-- Capa e galeria com a mesma foto apontam para o mesmo arquivo (baixado uma vez só).
+UPDATE {TABELA} f
+SET arquivo = 'fotos/' || f.imovel_id || '/' || COALESCE(f.foto_id || '-', '') || n.nome
+FROM (
+    SELECT imovel_id, tipo, posicao,
+           CASE WHEN length(base) = 0 THEN 'foto'
+                WHEN length(base) > 100 THEN left(base, 80) || '_' || right(base, 15)
+                ELSE base END AS nome
+    FROM (
+        SELECT imovel_id, tipo, posicao,
+               regexp_replace(regexp_replace(split_part(url, '?', 1), '^.*/', ''), '[^A-Za-z0-9._-]', '_', 'g') AS base
+        FROM {TABELA} WHERE url IS NOT NULL
+    ) b
+) n
+WHERE f.imovel_id = n.imovel_id AND f.tipo = n.tipo AND f.posicao = n.posicao;
 """
 
 RESUMO_SQL = f"""
