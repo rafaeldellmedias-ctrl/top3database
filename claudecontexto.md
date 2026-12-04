@@ -178,7 +178,8 @@ As URLs (`/wp-content/uploads/...`) são **públicas**: abrem sem a chave da API
 - **Bug da API:** imóvel 65600 (PADANG PADANG) está publicado e o detalhe lista capa + 16 fotos, mas
   `/imoveis/65600/fotos` responde 404 "Imóvel não encontrado". `importar_fotos.py` tenta de novo a cada
   execução. Avisar quem mantém o site.
-- Pasta `fotos/`: 29913 arquivos (todas as fotos de `imoveis_fotos`), 9,93 GB.
+- Pasta `fotos/` (`C:\Users\rafae\Desktop\apipostgrees\fotos`): **download completo** — 29913 de 29913
+  arquivos (todas as fotos de `imoveis_fotos`), 9,93 GB. Só faltam as do imóvel 65600 (bug da API acima).
 
 ## Problemas conhecidos
 
@@ -213,7 +214,8 @@ estão no banco e conferidos. O que sobra:
 ### Pendências pequenas
 
 1. **Fotos do imóvel 65600** — depende de quem mantém o site corrigir o 404 em
-   `/imoveis/65600/fotos`. Quando corrigirem, `importar_fotos.py` pega sozinho (tenta a cada execução).
+   `/imoveis/65600/fotos`. Quando corrigirem: rodar `importar_fotos.py` (pega as URLs; já tenta a cada
+   execução) e depois `baixar_fotos.py` (baixa os arquivos).
 
 ### Próximos passos recomendados
 
