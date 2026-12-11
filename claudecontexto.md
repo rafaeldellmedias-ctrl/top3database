@@ -26,6 +26,7 @@ pasta `fotos/`.
 | Arquivo | Função |
 |---|---|
 | `importar_imoveis.py` | Baixa listagem e detalhe da API e grava o JSON bruto na tabela `imoveis` |
+| `carga_completa_imoveis.py` | Carga do zero: baixa listagem + detalhe de todos e troca as linhas de `imoveis` (TRUNCATE: apaga só os dados, a tabela fica) |
 | `importar_fotos.py` | Baixa as URLs das fotos (`/imoveis/{id}/fotos`) e monta `imoveis_fotos` (uma linha por foto) |
 | `baixar_fotos.py` | Baixa os arquivos das fotos (tamanho original) para `fotos/<id do imóvel>/` |
 | `gerar_tabela_imoveis.py` | Monta `imoveis_detalhados` (uma coluna por campo) |
@@ -118,6 +119,19 @@ As URLs (`/wp-content/uploads/...`) são **públicas**: abrem sem a chave da API
   fotos JSONB, detalhe_em)`. `detalhe` guarda o objeto de dentro de `{"data": ...}`.
   As colunas `fotos`, `fotos_em` e `fotos_atualizacao` são de `importar_fotos.py`.
 - SSL resolvido com `truststore.inject_into_ssl()` no topo do script.
+
+## `carga_completa_imoveis.py` (criado em 11/12/2026)
+
+- Pedido do usuário: um script parecido com `importar_imoveis.py`, mas que **sempre faz a carga do 0**.
+- Baixa todas as páginas da listagem, confere com `/imoveis/ids` (só avisa diferenças) e busca o
+  detalhe de **todos** (~40 min; `--sem-detalhe` pula). Reaproveita as funções de `importar_imoveis.py`.
+- Tudo fica em memória; só no fim, numa transação: `TRUNCATE imoveis CASCADE` + insert de tudo.
+  Se falhar no meio, o banco não muda; não há retomada. Listagem vazia = aborta sem mexer no banco.
+- O usuário fez questão (11/12): apagar **só os dados, nunca a tabela** (nada de DROP).
+- O CASCADE apaga as linhas (não as tabelas) de `imoveis_detalhados` e `imoveis_fotos`, e `imoveis.fotos` volta NULL: depois é
+  preciso rodar `importar_fotos.py` (~40 min, refaz todas), `baixar_fotos.py` e `gerar_tabela_imoveis.py`.
+- Testado em 11/12 sem gravar no banco: listagem 1189 imóveis, bate com `/imoveis/ids`. A carga
+  completa (TRUNCATE) ainda não foi executada.
 
 ## `importar_fotos.py` (estado atual)
 
